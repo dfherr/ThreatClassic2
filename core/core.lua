@@ -200,6 +200,9 @@ local function CreateStatusBar(parent, header)
 end
 
 local function Compare(a, b)
+    if a.threatPercent == b.threatPercent then
+        return a.threatValue > b.threatValue
+    end
     return a.threatPercent > b.threatPercent
 end
 

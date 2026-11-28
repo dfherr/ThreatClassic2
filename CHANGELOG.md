@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.80
+* sort equal threat percentages by actual threat to prevent empty rows at the start of combat
+
 ## v2.79
 * fix long names in the threat list wrapping onto multiple lines instead of truncating
 
