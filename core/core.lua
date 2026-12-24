@@ -42,8 +42,8 @@ local issecretvalue         = _G.issecretvalue
 local GetShapeshiftForm     = _G.GetShapeshiftForm
 local GetSpecialization     = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization or _G.GetSpecialization
 
-local screenWidth           = floor(GetScreenWidth())
-local screenHeight          = floor(GetScreenHeight())
+local screenWidth           = floor(GetScreenWidth() * UIParent:GetEffectiveScale())
+local screenHeight          = floor(GetScreenHeight() * UIParent:GetEffectiveScale())
 
 local lastCheckStatusTime   = 0
 local callCheckStatus       = false
@@ -990,8 +990,19 @@ end
 -- UPDATE FRAME
 -----------------------------
 local function SetPosition(f)
-    local _, _, _, x, y = f:GetPoint()
+    -- Save the actual position in unscaled screen units, including clamping.
+    local scale = f:GetEffectiveScale()
+    local parentScale = UIParent:GetEffectiveScale()
+    local x = f:GetLeft() * scale - UIParent:GetLeft() * parentScale
+    local y = f:GetTop() * scale - UIParent:GetTop() * parentScale
     C.frame.position = {"TOPLEFT", "UIParent", "TOPLEFT", x, y}
+end
+
+local function ApplyPosition(f)
+    local position = C.frame.position
+    local scale = f:GetEffectiveScale()
+    f:ClearAllPoints()
+    f:SetPoint(position[1], position[2], position[3], position[4] / scale, position[5] / scale)
 end
 
 local function OnDragStart(f)
@@ -1004,11 +1015,8 @@ end
 local function OnDragStop(f)
     if not C.frame.locked then
         f = f:GetParent()
-        -- make sure to call before StopMovingOrSizing, or frame anchors will be broken
-        -- see https://wowwiki.fandom.com/wiki/API_Frame_StartMoving
-        SetPosition(f)
         f:StopMovingOrSizing()
-
+        SetPosition(f)
     end
 end
 
@@ -1079,18 +1087,19 @@ end
 function TC2:UpdateFrame()
     local frame = self.frame
 
+    frame:SetClampedToScreen(not C.frame.locked)
+    frame.header:SetClampedToScreen(not C.frame.locked)
+
     if not TC2.sizing then
         frame:SetSize(C.frame.width + 2, C.frame.height)
     end
-    frame:ClearAllPoints()
-    frame:SetPoint(unpack(C.frame.position))
     frame:SetScale(C.frame.scale)
+    ApplyPosition(frame)
     frame:SetFrameStrata(strsub(C.frame.strata, 3))
 
     if not C.frame.locked then
         frame:SetMovable(true)
         frame:SetResizable(true)
-        frame:SetClampedToScreen(true)
 
         frame.resize:Show()
         frame.resize:EnableMouse(true)
@@ -1100,7 +1109,6 @@ function TC2:UpdateFrame()
         frame.resize:SetScript("OnDragStop", OnResizeStop)
 
         frame.header:SetMovable(true)
-        frame.header:SetClampedToScreen(true)
         frame.header:RegisterForDrag("LeftButton")
         frame.header:SetScript("OnDragStart", OnDragStart)
         frame.header:SetScript("OnDragStop", OnDragStop)
@@ -1461,6 +1469,15 @@ end
 -- migrate backwards incompatible settings db changes
 local function MigrateSettings(db)
     local filter = db.profile.filter
+    local frame = db.profile.frame
+
+    -- Convert legacy frame-relative offsets once, preserving the current anchor.
+    if not frame.positionInScreenUnits then
+        local scale = UIParent:GetEffectiveScale() * frame.scale
+        frame.position[4] = frame.position[4] * scale
+        frame.position[5] = frame.position[5] * scale
+        frame.positionInScreenUnits = true
+    end
 
     -- migrate old outOfMeele format
     if type(filter.outOfMelee) ~= "table" then
@@ -1514,6 +1531,10 @@ function TC2:PLAYER_ENTERING_WORLD(...)
         UpdateRighteousFury()
     end
     CheckStatus()
+end
+
+function TC2:UI_SCALE_CHANGED()
+    ApplyPosition(self.frame)
 end
 
 function TC2:PLAYER_TARGET_CHANGED(...)
@@ -1607,6 +1628,7 @@ function TC2:PLAYER_LOGIN()
     self:PublishVersion()
 
     self.frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    self.frame:RegisterEvent("UI_SCALE_CHANGED")
     self.frame:RegisterEvent("GROUP_ROSTER_UPDATE")
     self.frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     self.frame:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -1656,8 +1678,6 @@ end
 
 function TC2:SetupFrame()
     self.frame:SetFrameLevel(1)
-    self.frame:ClearAllPoints()
-    self.frame:SetPoint(unpack(C.frame.position))
 
     self.frame.bg = self.frame:CreateTexture(nil, "BACKGROUND", nil, -8)
     self.frame.bg:SetColorTexture(1, 1, 1, 1)

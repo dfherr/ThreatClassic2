@@ -37,6 +37,7 @@ defaultConfig.frame = {
     locked              = false,                                    -- toggle for movable
     strata              = "3-MEDIUM",                               -- frame strata
     position            = {"TOPLEFT", "UIParent", "TOPLEFT", 50, -200},    -- frame position
+    positionInScreenUnits = false,                                   -- converted to unscaled screen units on profile initialization
     color               = {0, 0, 0, 0.35},                          -- frame background color
     headerShow          = true,                                     -- show frame header
     headerColor         = {0, 0, 0, 0.8},                           -- frame header color

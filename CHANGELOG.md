@@ -3,6 +3,9 @@
 ## v2.81
 * suppress false damage warnings caused by temporary threat percentage spikes during tank swaps when neither the player's nor the previous tank's threat amount has changed
 * update bundled libraries
+* fix the threat meter moving off-screen after locking the window and reloading the UI
+* preserve the window's anchor position when changing the WoW UI scale or TC2 scale and migrate existing saved positions
+* limit screen clamping to unlocked windows and use scale-independent ranges for the position sliders
 
 ## v2.80
 * sort equal threat percentages by actual threat to prevent empty rows at the start of combat
