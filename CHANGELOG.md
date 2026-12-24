@@ -6,6 +6,10 @@
 * fix the threat meter moving off-screen after locking the window and reloading the UI
 * preserve the window's anchor position when changing the WoW UI scale or TC2 scale and migrate existing saved positions
 * limit screen clamping to unlocked windows and use scale-independent ranges for the position sliders
+* fix anchor movement and threat bar alignment while resizing the window
+* prevent the header from overlapping threat bars at screen edges and recover from interrupted resizing
+* synchronize mouse resizing limits with the size sliders and refresh configuration values after moving or resizing
+* hide threat bars that no longer fit after resizing and fix errors when no bars fit
 
 ## v2.80
 * sort equal threat percentages by actual threat to prevent empty rows at the start of combat

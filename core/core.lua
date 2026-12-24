@@ -380,6 +380,9 @@ end
 function TC2:UpdateThreatBars()
     -- sort the threat table
     sort(self.threatData, Compare)
+    if C.bar.count == 0 then
+        return
+    end
     local playerIncluded = false
 
     -- ignite
@@ -1017,61 +1020,75 @@ local function OnDragStop(f)
         f = f:GetParent()
         f:StopMovingOrSizing()
         SetPosition(f)
+        LibStub("AceConfigRegistry-3.0"):NotifyChange(TC2.addonName)
     end
 end
 
+local function UpdateSizeNow(f)
+    lastUpdateSizeTime = GetTime()
+    if scheduleUpdateSize then
+        scheduleUpdateSize:Cancel()
+        scheduleUpdateSize = nil
+    end
+
+    C.frame.width = f:GetWidth() - 2
+    C.frame.height = f:GetHeight()
+
+    TC2:SetBarCount()
+    TC2:UpdateFrame()
+end
+
 local function UpdateSize(f)
-    -- rate limit update size so resizing doesn't lag
-    if(GetTime() < lastUpdateSizeTime + 0.01) then
+    -- Rate limit updates while the user is resizing.
+    if GetTime() < lastUpdateSizeTime + 0.01 then
         if not scheduleUpdateSize then
-            scheduleUpdateSize = C_Timer.NewTimer(0.02, function() UpdateSize(f) end)
+            scheduleUpdateSize = C_Timer.NewTimer(0.02, function()
+                scheduleUpdateSize = nil
+                UpdateSizeNow(f)
+            end)
         end
     else
-        -- reset rate limiter
-        lastUpdateSizeTime = GetTime()
-        if scheduleUpdateSize then
-            scheduleUpdateSize:Cancel()
-            scheduleUpdateSize = nil
-        end
-
-        -- start updating size
-        C.frame.width = f:GetWidth() - 2
-        C.frame.height = f:GetHeight()
-
-        TC2:SetBarCount()
-
-        for i = 1, 40 do
-            if i <= C.bar.count and TC2.threatData[i] then
-                TC2.bars[i]:Show()
-            else
-                TC2.bars[i]:Hide()
-            end
-        end
-
-        TC2:UpdateFrame()
+        UpdateSizeNow(f)
     end
 end
 
 local function OnResizeStart(f)
     TC2.frame.header:SetMovable(false)
     f = f:GetParent()
+    SetPosition(f)
+    ApplyPosition(f)
+
+    -- Keep the top-left anchor fixed by limiting the resize to the available space.
+    local scale = UIParent:GetEffectiveScale() / f:GetEffectiveScale()
+    local _, _, _, bottomInset = f:GetClampRectInsets()
+    local maxWidth = max(64 + 2, min(screenWidth + 2, UIParent:GetRight() * scale - f:GetLeft()))
+    local maxHeight = max(10, min(screenHeight, f:GetTop() - UIParent:GetBottom() * scale + bottomInset))
+    -- The rendered frame is two units wider than the configured width.
     if f.SetResizeBounds then -- WoW 10.0
-        f:SetResizeBounds(64, C.bar.height, 512, 1024)
+        f:SetResizeBounds(64 + 2, 10, maxWidth, maxHeight)
     else
-        f:SetMinResize(64, C.bar.height)
-        f:SetMaxResize(512, 1024)
+        f:SetMinResize(64 + 2, 10)
+        f:SetMaxResize(maxWidth, maxHeight)
     end
     TC2.sizing = true
+    f:RegisterEvent("GLOBAL_MOUSE_UP")
     f:SetScript("OnSizeChanged", UpdateSize)
-    f:StartSizing()
+    f:StartSizing("BOTTOMRIGHT")
+end
+
+local function FinishResize(f)
+    if not TC2.sizing then return end
+
+    f:UnregisterEvent("GLOBAL_MOUSE_UP")
+    f:SetScript("OnSizeChanged", nil)
+    TC2.sizing = false
+    f:StopMovingOrSizing()
+    UpdateSizeNow(f)
+    LibStub("AceConfigRegistry-3.0"):NotifyChange(TC2.addonName)
 end
 
 local function OnResizeStop(f)
-    TC2.frame.header:SetMovable(true)
-    f = f:GetParent()
-    TC2.sizing = false
-    f:SetScript("OnSizeChanged", nil)
-    f:StopMovingOrSizing()
+    FinishResize(f:GetParent())
 end
 
 local function UpdateFont(fs)
@@ -1087,37 +1104,39 @@ end
 function TC2:UpdateFrame()
     local frame = self.frame
 
-    frame:SetClampedToScreen(not C.frame.locked)
-    frame.header:SetClampedToScreen(not C.frame.locked)
-
     if not TC2.sizing then
+        -- Include the attached header in the main frame's clamping rectangle.
+        local topInset = C.frame.headerShow and not C.frame.growUp and C.bar.height or 0
+        local bottomInset = C.frame.headerShow and C.frame.growUp and -C.bar.height or 0
+        frame:SetClampRectInsets(0, 0, topInset, bottomInset)
+        frame:SetClampedToScreen(not C.frame.locked)
         frame:SetSize(C.frame.width + 2, C.frame.height)
-    end
-    frame:SetScale(C.frame.scale)
-    ApplyPosition(frame)
-    frame:SetFrameStrata(strsub(C.frame.strata, 3))
+        frame:SetScale(C.frame.scale)
+        ApplyPosition(frame)
+        frame:SetFrameStrata(strsub(C.frame.strata, 3))
 
-    if not C.frame.locked then
-        frame:SetMovable(true)
-        frame:SetResizable(true)
+        if not C.frame.locked then
+            frame:SetMovable(true)
+            frame:SetResizable(true)
 
-        frame.resize:Show()
-        frame.resize:EnableMouse(true)
-        frame.resize:SetMovable(true)
-        frame.resize:RegisterForDrag("LeftButton")
-        frame.resize:SetScript("OnDragStart", OnResizeStart)
-        frame.resize:SetScript("OnDragStop", OnResizeStop)
+            frame.resize:Show()
+            frame.resize:EnableMouse(true)
+            frame.resize:SetMovable(true)
+            frame.resize:RegisterForDrag("LeftButton")
+            frame.resize:SetScript("OnDragStart", OnResizeStart)
+            frame.resize:SetScript("OnDragStop", OnResizeStop)
 
-        frame.header:SetMovable(true)
-        frame.header:RegisterForDrag("LeftButton")
-        frame.header:SetScript("OnDragStart", OnDragStart)
-        frame.header:SetScript("OnDragStop", OnDragStop)
-    else
-        frame:SetMovable(false)
-        frame:SetResizable(false)
-        frame.resize:Hide()
-        frame.resize:SetMovable(false)
-        frame.header:SetMovable(false)
+            frame.header:SetMovable(true)
+            frame.header:RegisterForDrag("LeftButton")
+            frame.header:SetScript("OnDragStart", OnDragStart)
+            frame.header:SetScript("OnDragStop", OnDragStop)
+        else
+            frame:SetMovable(false)
+            frame:SetResizable(false)
+            frame.resize:Hide()
+            frame.resize:SetMovable(false)
+            frame.header:SetMovable(false)
+        end
     end
 
     -- Background
@@ -1181,6 +1200,9 @@ function TC2:UpdateBars()
         end
 
         local bar = self.bars[i]
+        if i > C.bar.count then
+            bar:Hide()
+        end
 
         bar:SetBackdrop(backdrop)
         bar:SetBackdropColor(unpack(C.backdrop.color))
@@ -1192,15 +1214,15 @@ function TC2:UpdateBars()
         bar:ClearAllPoints()
         if i == 1 then
             if C.frame.growUp then
-                bar:SetPoint("BOTTOM", self.frame, "BOTTOM", 0, 0)
+                bar:SetPoint("BOTTOMLEFT", self.frame, "BOTTOMLEFT", 0, 0)
             else
-                bar:SetPoint("TOP", self.frame, "TOP", 0, 0)
+                bar:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 0, 0)
             end
         else
             if C.frame.growUp then
-                bar:SetPoint("BOTTOM", self.bars[i - 1], "TOP", 0, -C.bar.padding + 1)
+                bar:SetPoint("BOTTOMLEFT", self.bars[i - 1], "TOPLEFT", 0, -C.bar.padding + 1)
             else
-                bar:SetPoint("TOP", self.bars[i - 1], "BOTTOM", 0, -C.bar.padding + 1)
+                bar:SetPoint("TOPLEFT", self.bars[i - 1], "BOTTOMLEFT", 0, -C.bar.padding + 1)
             end
         end
         bar:SetSize(C.frame.width + 2, C.bar.height)
@@ -1534,7 +1556,15 @@ function TC2:PLAYER_ENTERING_WORLD(...)
 end
 
 function TC2:UI_SCALE_CHANGED()
-    ApplyPosition(self.frame)
+    if not self.sizing then
+        ApplyPosition(self.frame)
+    end
+end
+
+function TC2:GLOBAL_MOUSE_UP(event, button)
+    if button == "LeftButton" then
+        FinishResize(self.frame)
+    end
 end
 
 function TC2:PLAYER_TARGET_CHANGED(...)
@@ -1678,6 +1708,7 @@ end
 
 function TC2:SetupFrame()
     self.frame:SetFrameLevel(1)
+    self.frame:SetScript("OnHide", FinishResize)
 
     self.frame.bg = self.frame:CreateTexture(nil, "BACKGROUND", nil, -8)
     self.frame.bg:SetColorTexture(1, 1, 1, 1)
@@ -1963,7 +1994,7 @@ TC2.configTable = {
                                     name = L.frame_width,
                                     type = "range",
                                     min = 64,
-                                    max = 1024,
+                                    max = screenWidth,
                                     step = 0.01,
                                     bigStep = 1,
                                     get = function(info)
@@ -1980,7 +2011,7 @@ TC2.configTable = {
                                     name = L.frame_height,
                                     type = "range",
                                     min = 10,
-                                    max = 1024,
+                                    max = screenHeight,
                                     step = 0.01,
                                     bigStep = 1,
                                     get = function(info)
