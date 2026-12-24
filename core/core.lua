@@ -58,6 +58,9 @@ local lastWarnPercent       =  100
 local lastWarnTime          = 0
 local lastTankWarnPercent   = 100
 local lastTankWarnTime      = 0
+local lastPlayerThreat, lastTankThreat, lastTank
+local currentThreatOfLastTank = 0
+local currentTank
 
 local currentEncounterName  = nil -- mainline only, used for the target list filter
 
@@ -679,6 +682,15 @@ local function UpdateThreatData(unit)
     local outOfMeleeRange = rawThreatPercent and threatPercent > 0 and rawThreatPercent / threatPercent > 1.2
     local isPlayer = UnitIsUnit(unit, "player")
 
+    -- mainline threat values are already 1 damage = 1 threat
+    if threatValue and C.general.downscaleThreat and not (isMainline or isForever) then
+        threatValue = math.floor(threatValue / 100)
+    end
+
+    -- Collect tank threat before display filtering, using the same scale as the player row.
+    if unit == lastTank then currentThreatOfLastTank = threatValue or 0 end
+    if isTanking then currentTank = {unit = unit, threatValue = threatValue or 0} end
+
     -- filtered units are also excluded from warnings
     if C.filter.yourself or not isPlayer then
         -- target list disabled or target in filter targetlist
@@ -688,11 +700,6 @@ local function UpdateThreatData(unit)
                 return
             end
         end
-    end
-
-    -- mainline threat values are already 1 damage = 1 threat
-    if threatValue and C.general.downscaleThreat and not (isMainline or isForever) then
-        threatValue = math.floor(threatValue / 100)
     end
 
     local tps = nil
@@ -719,6 +726,7 @@ local function UpdatePlayerTarget()
     -- reset warnings on target change
     lastWarnPercent = 100
     lastTankWarnPercent = 100
+    lastPlayerThreat, lastTankThreat, lastTank = nil, nil, nil
 
     -- drop stale TPS histories, but keep recently updated ones
     -- so quick target swapping doesn't lose the smoothed values
@@ -751,6 +759,8 @@ local function CheckStatus()
 
     CheckVisibility()
 
+    -- A previous tank that is no longer present has zero threat.
+    currentThreatOfLastTank, currentTank = 0, nil
     if UnitExists(TC2.playerTarget) then
         -- wipe
         wipe(TC2.threatData)
@@ -783,6 +793,7 @@ local function CheckStatus()
     else
         -- no stale data for repeating warnings
         wipe(TC2.threatData)
+        lastPlayerThreat, lastTankThreat, lastTank = nil, nil, nil
         -- clear header text of unit name
         TC2.frame.header.text:SetText(format("%s%s", L.gui_threat, ""))
         -- hide bars when no target
@@ -842,6 +853,8 @@ end
 -- warns when the player's threat gets close to pulling aggro
 function TC2:CheckDamageWarning(repeatCheck)
     if not (C.warnings.sound or C.warnings.flash) then return end
+    -- minor optimization for repeatWarnings. the code below can't use this as a
+    -- guarantee. as targettarget mode doesn't set the repeatCheck on interval based checks
     if repeatCheck and (not C.warnings.repeatWarning or GetTime() < lastWarnTime + C.warnings.cooldown) then return end
 
     local player = GetPlayerThreatData()
@@ -851,6 +864,34 @@ function TC2:CheckDamageWarning(repeatCheck)
         lastWarnPercent = 100
         return
     end
+
+    -- this avoids reacting to bad threat percentages that can happen during taunt swaps.
+    -- Blizzard API (at least in Forever) seems to update isTanking and threatPercentages
+    -- immediately upon a taunt without updating the threatValue. E.g. if a player with 4k
+    -- threatValue taunts this will briefly result in everyones threat percentage being
+    -- calculated against 4k threatValue until the next threatValue update sets the tank to
+    -- his real post-taunt threat. If the current tank had 10k threat and the player 5k threat
+    -- this will briefly show the current tank at 250% and player at 125% until the new tanks
+    -- threat value updates to 10k threat + whatever he did since the taunt.
+    -- skip warning calculation: player threat and last tanks threat value didn't move.
+    -- this means this is unlikely to be a real warning and likely some kind of threat manipulation
+    -- that changed percentages without modifying threatValues. Thus we ignore percentage-only
+    -- changes until either threat value changes.
+    -- The player not generating threat when the last tank is losing threat though a threat
+    -- reduction or threat wipe ability would still trigger a warning (lastTankThreat != currentThreatOfLastTank)
+    -- and a real warning situation against the new tank will trigger on the next threatValue update
+    -- Compare needs to happen before updating the prev values
+    local skipWarningUpdate = lastPlayerThreat == player.threatValue and lastTankThreat == currentThreatOfLastTank
+    lastPlayerThreat = player.threatValue
+    lastTankThreat = currentTank and currentTank.threatValue or 0
+    lastTank = currentTank and currentTank.unit
+    -- Repeat checks now compare against the tank we just remembered.
+    currentThreatOfLastTank = lastTankThreat
+    -- we only skip if we're not already warning, so repeat warnings can still trigger
+    -- worst case this will set an incorrect lastWarnPercent that corrects itself on the
+    -- next threatValue update
+    if skipWarningUpdate and lastWarnPercent < C.warnings.threshold then return end
+
 
     -- this always uses the scaled percentage to avoid edgecases of over 100% raw threat and then aggro
     local threatPercent = player.scaledPercent
@@ -870,6 +911,8 @@ end
 -- warns while the player has aggro when another unit gets close to pulling it
 function TC2:CheckTankWarning(repeatCheck)
     if not (C.warnings.tankSound or C.warnings.tankFlash) then return end
+    -- minor optimization for repeatWarnings. the code below can't use this as a
+    -- guarantee. as targettarget mode doesn't set the repeatCheck on interval based checks
     if repeatCheck and (not C.warnings.tankRepeatWarning or GetTime() < lastTankWarnTime + C.warnings.tankCooldown) then return end
 
     local player = GetPlayerThreatData()
@@ -1296,7 +1339,9 @@ end
 -- emulates the threat api: percentages are relative to the unit with aggro
 local function UpdateTestPercentages()
     local tank = testPlayer.isTanking and testPlayer or testTank
+    currentThreatOfLastTank, currentTank = 0, tank
     for _, data in pairs(TC2.threatData) do
+        if data.unit == lastTank then currentThreatOfLastTank = data.threatValue end
         if data.isTanking then
             data.rawThreatPercent = 100
             data.scaledPercent = 100
@@ -1362,6 +1407,7 @@ function TC2:TestMode()
     if UnitAffectingCombat("player") then return end
 
     C.frame.test = true
+    lastPlayerThreat, lastTankThreat, lastTank = nil, nil, nil
     lastWarnPercent = 100
     lastTankWarnPercent = 100
     MockUnitApi()
